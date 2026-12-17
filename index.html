@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Marimba Commutator — Percussion Amphitheater</title>
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Single-screen responsive stage container -->
+    <main id="stage-frame" class="stage-frame" aria-label="Percussion Amphitheater Stage">
+      <canvas id="game-canvas" class="game-canvas"></canvas>
+
+      <!-- Scaled UI Overlay Layer (matches logical stage bounds) -->
+      <div id="ui-layer" class="ui-layer">
+        <!-- Minimalist Top HUD (visible during PLAYING / PAUSED) -->
+        <header id="hud-bar" class="hud-bar is-hidden" aria-label="Stage Controls">
+          <div class="hud-cluster">
+            <span class="brand-pip" aria-hidden="true"></span>
+            <span class="hud-title">Marimba Commutator</span>
+            <span class="hud-divider" aria-hidden="true"></span>
+            <span id="hud-state-badge" class="hud-badge">Stage Ready</span>
+          </div>
+
+          <div class="hud-actions">
+            <button id="btn-grid-toggle" class="icon-btn" type="button" title="Toggle Stage Alignment Grid (G)" aria-pressed="false">
+              Grid
+            </button>
+            <button id="btn-pause" class="icon-btn" type="button" title="Pause (Esc / P)">
+              Pause
+            </button>
+          </div>
+        </header>
+
+        <!-- Title Screen Overlay -->
+        <section id="screen-title" class="overlay-screen" aria-labelledby="title-heading">
+          <div class="panel panel-hero">
+            <p class="eyebrow">Percussion Amphitheater</p>
+            <h1 id="title-heading" class="hero-title">Marimba Commutator</h1>
+            <p class="hero-subtitle">
+              Acoustic stage &amp; engine foundation. Ready for future instrumentation.
+            </p>
+
+            <div class="action-stack">
+              <button id="btn-enter-stage" class="btn btn-primary" type="button">
+                Enter Amphitheater
+              </button>
+              <button id="btn-open-settings" class="btn btn-secondary" type="button">
+                Stage Settings
+              </button>
+            </div>
+
+            <div class="meta-strip">
+              <span>Logical Stage: 1280 &times; 720</span>
+              <span aria-hidden="true">&middot;</span>
+              <span id="title-scale-readout">Scale: 100%</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Pause Overlay -->
+        <section id="screen-pause" class="overlay-screen is-hidden" aria-labelledby="pause-heading">
+          <div class="panel panel-modal">
+            <p class="eyebrow">Intermission</p>
+            <h2 id="pause-heading" class="modal-title">Stage Paused</h2>
+            <p class="modal-copy">The amphitheater loop is suspended.</p>
+
+            <div class="action-stack">
+              <button id="btn-resume" class="btn btn-primary" type="button">
+                Resume Stage
+              </button>
+              <button id="btn-pause-settings" class="btn btn-secondary" type="button">
+                Stage Settings
+              </button>
+              <button id="btn-return-title" class="btn btn-ghost" type="button">
+                Return to Title
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Settings Overlay -->
+        <section id="screen-settings" class="overlay-screen is-hidden" aria-labelledby="settings-heading">
+          <div class="panel panel-modal">
+            <p class="eyebrow">Configuration</p>
+            <h2 id="settings-heading" class="modal-title">Stage Settings</h2>
+
+            <div class="settings-list">
+              <label class="setting-row" for="toggle-ambient-motion">
+                <span class="setting-info">
+                  <span class="setting-label">Ambient Stage Lighting</span>
+                  <span class="setting-desc">Gentle spotlight &amp; acoustic shimmer</span>
+                </span>
+                <input id="toggle-ambient-motion" class="toggle-input" type="checkbox" checked />
+              </label>
+
+              <label class="setting-row" for="toggle-stage-grid">
+                <span class="setting-info">
+                  <span class="setting-label">Architectural Guide Grid</span>
+                  <span class="setting-desc">Show stage proportions &amp; safe bounds</span>
+                </span>
+                <input id="toggle-stage-grid" class="toggle-input" type="checkbox" />
+              </label>
+
+              <label class="setting-row" for="toggle-telemetry">
+                <span class="setting-info">
+                  <span class="setting-label">Loop Telemetry</span>
+                  <span class="setting-desc">Display FPS, scale &amp; DPR readout</span>
+                </span>
+                <input id="toggle-telemetry" class="toggle-input" type="checkbox" />
+              </label>
+            </div>
+
+            <div class="action-stack">
+              <button id="btn-close-settings" class="btn btn-primary" type="button">
+                Done
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Optional Diagnostics Corner Pill -->
+        <aside id="telemetry-pill" class="telemetry-pill is-hidden" aria-live="off">
+          <span id="telemetry-text">60 FPS &middot; 1.00x</span>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
