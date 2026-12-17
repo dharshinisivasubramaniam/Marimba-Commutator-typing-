@@ -1,8 +1,10 @@
 import { AMPHITHEATER_LAYOUT, THEME } from '../core/config.js';
+import { ChargedNode } from '../entities/ChargedNode.js';
+import { ElectricalRail } from '../entities/ElectricalRail.js';
 
 /**
- * Defines and renders the amphitheater's curved busbar electrical rails,
- * radial stage feeder conduits, insulator mounts, and energized connection nodes.
+ * Manages the amphitheater's interactive ElectricalRail and ChargedNode entities,
+ * plus insulator bracket hardware.
  */
 export class ElectricalNetwork {
   constructor() {
@@ -14,26 +16,43 @@ export class ElectricalNetwork {
     this._nodes = this._buildNodes();
   }
 
-  /** @returns {Array<object>} Rail path definitions for rendering and current-pulse VFX. */
+  /** @returns {ElectricalRail[]} Interactive electrical rail objects. */
   getRails() {
     return this._rails;
   }
 
-  /** @returns {Array<object>} Connection node definitions. */
+  /** @returns {ChargedNode[]} Interactive charged connection node objects. */
   getNodes() {
     return this._nodes;
   }
 
   /**
-   * Render all electrical rails, brackets, and connection nodes.
+   * Advance rail conduction states and charged node states.
+   * @param {number} dt
+   */
+  update(dt) {
+    for (const rail of this._rails) {
+      rail.update(dt);
+    }
+    for (const node of this._nodes) {
+      node.update(dt);
+    }
+  }
+
+  /**
+   * Render all electrical rails, insulator brackets, and charged nodes.
    * @param {CanvasRenderingContext2D} ctx
    * @param {number} phase
-   * @param {Map<string, number>} [nodeBoosts] Optional per-node glow boost (0..1)
+   * @param {boolean} [showBounds]
    */
-  render(ctx, phase, nodeBoosts = null) {
-    this._drawRails(ctx);
+  render(ctx, phase, showBounds = false) {
+    for (const rail of this._rails) {
+      rail.render(ctx, showBounds);
+    }
     this._drawInsulatorBrackets(ctx);
-    this._drawNodes(ctx, phase, nodeBoosts);
+    for (const node of this._nodes) {
+      node.render(ctx, phase, showBounds);
+    }
   }
 
   _buildRails() {
@@ -44,9 +63,8 @@ export class ElectricalNetwork {
     const innerTierRx = tierBaseRx + tierStepRx * 1.45;
     const outerTierRx = tierBaseRx + tierStepRx * 3.45;
 
-    // Curved amphitheater busbar arcs
-    const arcRails = [
-      {
+    return [
+      new ElectricalRail({
         id: 'arc-inner',
         kind: 'arc',
         cx,
@@ -57,8 +75,10 @@ export class ElectricalNetwork {
         endAngle: Math.PI * 1.93,
         color: THEME.electricCyan,
         baseColor: THEME.railBase,
-      },
-      {
+        flowDirection: 1,
+        connectedNodeIds: ['tier-inner-0', 'tier-inner-1', 'tier-inner-2', 'tier-inner-3', 'tier-inner-4'],
+      }),
+      new ElectricalRail({
         id: 'arc-outer',
         kind: 'arc',
         cx,
@@ -69,12 +89,10 @@ export class ElectricalNetwork {
         endAngle: Math.PI * 1.89,
         color: THEME.brass,
         baseColor: THEME.railCopper,
-      },
-    ];
-
-    // Straight / segmented feeder conduits linking dynamos, tiers, and central stage
-    const conduitRails = [
-      {
+        flowDirection: -1,
+        connectedNodeIds: ['tier-outer-0', 'tier-outer-1', 'tier-outer-2', 'tier-outer-3'],
+      }),
+      new ElectricalRail({
         id: 'feeder-left-stage',
         kind: 'polyline',
         points: [
@@ -85,8 +103,10 @@ export class ElectricalNetwork {
         ],
         color: THEME.electricCyan,
         baseColor: THEME.railBase,
-      },
-      {
+        flowDirection: 1,
+        connectedNodeIds: ['dynamo-left-mid', 'stage-sw'],
+      }),
+      new ElectricalRail({
         id: 'feeder-right-stage',
         kind: 'polyline',
         points: [
@@ -97,8 +117,10 @@ export class ElectricalNetwork {
         ],
         color: THEME.electricCyan,
         baseColor: THEME.railBase,
-      },
-      {
+        flowDirection: -1,
+        connectedNodeIds: ['dynamo-right-mid', 'stage-se'],
+      }),
+      new ElectricalRail({
         id: 'feeder-left-upper',
         kind: 'polyline',
         points: [
@@ -109,8 +131,10 @@ export class ElectricalNetwork {
         ],
         color: THEME.brass,
         baseColor: THEME.railCopper,
-      },
-      {
+        flowDirection: 1,
+        connectedNodeIds: ['dynamo-left-top', 'stage-nw'],
+      }),
+      new ElectricalRail({
         id: 'feeder-right-upper',
         kind: 'polyline',
         points: [
@@ -121,8 +145,10 @@ export class ElectricalNetwork {
         ],
         color: THEME.brass,
         baseColor: THEME.railCopper,
-      },
-      {
+        flowDirection: -1,
+        connectedNodeIds: ['dynamo-right-top', 'stage-ne'],
+      }),
+      new ElectricalRail({
         id: 'parapet-bus',
         kind: 'polyline',
         points: [
@@ -133,10 +159,10 @@ export class ElectricalNetwork {
         ],
         color: THEME.electricCyan,
         baseColor: THEME.railBase,
-      },
+        flowDirection: 1,
+        connectedNodeIds: ['parapet-left', 'parapet-center', 'parapet-right'],
+      }),
     ];
-
-    return [...arcRails, ...conduitRails];
   }
 
   _buildNodes() {
@@ -146,86 +172,49 @@ export class ElectricalNetwork {
     const innerRx = tierBaseRx + tierStepRx * 1.45;
     const outerRx = tierBaseRx + tierStepRx * 3.45;
 
-    const nodes = [];
+    const specs = [];
 
-    // Symmetrical tier junction nodes along both amphitheater rail arcs
     const innerAngles = [1.14, 1.32, 1.5, 1.68, 1.86];
     innerAngles.forEach((piMul, idx) => {
       const a = Math.PI * piMul;
-      nodes.push({
+      specs.push({
         id: `tier-inner-${idx}`,
         x: cx + Math.cos(a) * innerRx,
         y: cy + Math.sin(a) * innerRx * this._aspect,
         radius: 7.5,
         tone: 'cyan',
+        initialCharge: 0.45,
       });
     });
 
     const outerAngles = [1.18, 1.38, 1.62, 1.82];
     outerAngles.forEach((piMul, idx) => {
       const a = Math.PI * piMul;
-      nodes.push({
+      specs.push({
         id: `tier-outer-${idx}`,
         x: cx + Math.cos(a) * outerRx,
         y: cy + Math.sin(a) * outerRx * this._aspect,
         radius: 7,
         tone: 'amber',
+        initialCharge: 0.42,
       });
     });
 
-    // Primary stage perimeter brush-feeder terminals
-    const stageTerminals = [
-      { id: 'stage-nw', x: cx - 168, y: cy - 46, tone: 'amber' },
-      { id: 'stage-ne', x: cx + 168, y: cy - 46, tone: 'amber' },
-      { id: 'stage-sw', x: cx - 186, y: cy + 44, tone: 'cyan' },
-      { id: 'stage-se', x: cx + 186, y: cy + 44, tone: 'cyan' },
-    ];
-    for (const term of stageTerminals) {
-      nodes.push({ ...term, radius: 9 });
-    }
-
-    // Flank dynamo junctions & lower parapet bus terminals
-    nodes.push(
-      { id: 'dynamo-left-top', x: leftDynamo.x + 12, y: leftDynamo.y - 68, radius: 8, tone: 'amber' },
-      { id: 'dynamo-right-top', x: rightDynamo.x - 12, y: rightDynamo.y - 68, radius: 8, tone: 'amber' },
-      { id: 'dynamo-left-mid', x: leftDynamo.x + 56, y: leftDynamo.y - 8, radius: 8.5, tone: 'cyan' },
-      { id: 'dynamo-right-mid', x: rightDynamo.x - 56, y: rightDynamo.y - 8, radius: 8.5, tone: 'cyan' },
-      { id: 'parapet-left', x: 356, y: 658, radius: 7, tone: 'cyan' },
-      { id: 'parapet-center', x: cx, y: 658, radius: 8.5, tone: 'amber' },
-      { id: 'parapet-right', x: 924, y: 658, radius: 7, tone: 'cyan' }
+    specs.push(
+      { id: 'stage-nw', x: cx - 168, y: cy - 46, radius: 9, tone: 'amber', initialCharge: 0.56 },
+      { id: 'stage-ne', x: cx + 168, y: cy - 46, radius: 9, tone: 'amber', initialCharge: 0.56 },
+      { id: 'stage-sw', x: cx - 186, y: cy + 44, radius: 9, tone: 'cyan', initialCharge: 0.6 },
+      { id: 'stage-se', x: cx + 186, y: cy + 44, radius: 9, tone: 'cyan', initialCharge: 0.6 },
+      { id: 'dynamo-left-top', x: leftDynamo.x + 12, y: leftDynamo.y - 68, radius: 8, tone: 'amber', initialCharge: 0.5 },
+      { id: 'dynamo-right-top', x: rightDynamo.x - 12, y: rightDynamo.y - 68, radius: 8, tone: 'amber', initialCharge: 0.5 },
+      { id: 'dynamo-left-mid', x: leftDynamo.x + 56, y: leftDynamo.y - 8, radius: 8.5, tone: 'cyan', initialCharge: 0.55 },
+      { id: 'dynamo-right-mid', x: rightDynamo.x - 56, y: rightDynamo.y - 8, radius: 8.5, tone: 'cyan', initialCharge: 0.55 },
+      { id: 'parapet-left', x: 356, y: 658, radius: 7, tone: 'cyan', initialCharge: 0.45 },
+      { id: 'parapet-center', x: cx, y: 658, radius: 8.5, tone: 'amber', initialCharge: 0.62 },
+      { id: 'parapet-right', x: 924, y: 658, radius: 7, tone: 'cyan', initialCharge: 0.45 }
     );
 
-    return nodes;
-  }
-
-  _drawRails(ctx) {
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    for (const rail of this._rails) {
-      // Dark metallic rail housing
-      this._traceRailPath(ctx, rail);
-      ctx.strokeStyle = 'rgba(7, 10, 16, 0.9)';
-      ctx.lineWidth = 7;
-      ctx.stroke();
-
-      // Conductive busbar body
-      this._traceRailPath(ctx, rail);
-      ctx.strokeStyle = rail.baseColor;
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
-
-      // Subtle energized inner filament
-      this._traceRailPath(ctx, rail);
-      ctx.strokeStyle = rail.color === THEME.electricCyan
-        ? 'rgba(110, 231, 249, 0.45)'
-        : 'rgba(226, 184, 122, 0.42)';
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-    }
-
-    ctx.restore();
+    return specs.map((spec, index) => new ChargedNode({ ...spec, index }));
   }
 
   _drawInsulatorBrackets(ctx) {
@@ -250,69 +239,5 @@ export class ElectricalNetwork {
       }
     }
     ctx.restore();
-  }
-
-  _drawNodes(ctx, phase, nodeBoosts) {
-    ctx.save();
-    for (let i = 0; i < this._nodes.length; i += 1) {
-      const node = this._nodes[i];
-      const boost = nodeBoosts ? (nodeBoosts.get(node.id) || 0) : 0;
-      const idlePulse = 0.55 + Math.sin(phase * 2.1 + i * 0.7) * 0.16;
-      const glowStrength = Math.min(1, idlePulse + boost * 0.65);
-
-      const coreColor = node.tone === 'cyan'
-        ? `rgba(110, 231, 249, ${0.55 + glowStrength * 0.45})`
-        : `rgba(244, 198, 120, ${0.55 + glowStrength * 0.45})`;
-
-      // Soft outer terminal halo
-      const haloRadius = node.radius * (2.2 + boost * 1.1);
-      const halo = ctx.createRadialGradient(
-        node.x,
-        node.y,
-        1,
-        node.x,
-        node.y,
-        haloRadius
-      );
-      halo.addColorStop(
-        0,
-        node.tone === 'cyan'
-          ? `rgba(110, 231, 249, ${0.26 * glowStrength})`
-          : `rgba(226, 184, 122, ${0.26 * glowStrength})`
-      );
-      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, haloRadius, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Dark steel mounting flange
-      ctx.fillStyle = '#121620';
-      ctx.strokeStyle = 'rgba(226, 184, 122, 0.45)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Inner energized socket core
-      ctx.fillStyle = coreColor;
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, node.radius * 0.48, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  _traceRailPath(ctx, rail) {
-    ctx.beginPath();
-    if (rail.kind === 'arc') {
-      ctx.ellipse(rail.cx, rail.cy, rail.rx, rail.ry, 0, rail.startAngle, rail.endAngle);
-    } else if (rail.points && rail.points.length > 0) {
-      ctx.moveTo(rail.points[0].x, rail.points[0].y);
-      for (let i = 1; i < rail.points.length; i += 1) {
-        ctx.lineTo(rail.points[i].x, rail.points[i].y);
-      }
-    }
   }
 }

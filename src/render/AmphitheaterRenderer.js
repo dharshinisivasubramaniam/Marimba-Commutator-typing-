@@ -23,10 +23,12 @@ export class AmphitheaterRenderer {
   }
 
   /**
-   * Advance stateful lighting and ambient VFX animations.
+   * Advance stateful lighting, entity states, and ambient VFX animations.
    * @param {number} dt
    */
   update(dt) {
+    this._electricalNetwork.update(dt);
+    this._mechanicalRotors.update(dt);
     this._vfx.update(dt);
   }
 
@@ -53,9 +55,9 @@ export class AmphitheaterRenderer {
     this._drawStagePlatform(ctx, phase);
     this._drawForegroundParapet(ctx);
 
-    this._electricalNetwork.render(ctx, phase, this._vfx.getNodeBoosts());
+    this._electricalNetwork.render(ctx, phase, showStageGrid);
     this._vfx.renderStageEffects(ctx, phase);
-    this._mechanicalRotors.render(ctx, phase);
+    this._mechanicalRotors.render(ctx, phase, showStageGrid);
     this._vfx.renderAtmosphereAndLighting(ctx, phase);
 
     if (showStagePrompt) {
