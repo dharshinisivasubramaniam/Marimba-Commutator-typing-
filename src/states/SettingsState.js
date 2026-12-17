@@ -6,6 +6,7 @@ import { GAME_STATES } from '../core/config.js';
 export class SettingsState {
   constructor() {
     this._returnState = GAME_STATES.TITLE;
+    this._ambientElapsed = 0;
   }
 
   /** @returns {string} */
@@ -19,23 +20,35 @@ export class SettingsState {
    */
   onEnter(context, { from, payload }) {
     this._returnState = (payload && payload.returnTo) || from || GAME_STATES.TITLE;
+    this._ambientElapsed = this._returnState === GAME_STATES.PAUSED
+      ? (context.stageElapsed || 0)
+      : (context.ambientElapsed || 0);
     context.ui.syncForState(GAME_STATES.SETTINGS);
   }
 
-  update() {
-    // No simulation updates while configuring settings.
+  /**
+   * @param {number} dt
+   * @param {number} _elapsed
+   * @param {object} context
+   */
+  update(dt, _elapsed, context) {
+    if (this._returnState === GAME_STATES.PAUSED || !context.settings.ambientMotion) {
+      return;
+    }
+    this._ambientElapsed += dt;
+    context.ambientElapsed = this._ambientElapsed;
+    context.renderer.update(dt);
   }
 
   /**
    * @param {CanvasRenderingContext2D} ctx
    * @param {number} _alpha
-   * @param {number} elapsed
+   * @param {number} _elapsed
    * @param {object} context
    */
-  render(ctx, _alpha, elapsed, context) {
+  render(ctx, _alpha, _elapsed, context) {
     context.renderer.render(ctx, {
-      elapsed,
-      ambientMotion: context.settings.ambientMotion,
+      elapsed: this._ambientElapsed,
       showStageGrid: context.settings.showStageGrid,
       showStagePrompt: false,
       dimAmount: 0.46,

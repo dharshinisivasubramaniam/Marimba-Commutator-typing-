@@ -24,8 +24,10 @@ export class PlayingState {
    * @param {object} context
    */
   update(dt, _elapsed, context) {
+    if (!context.settings.ambientMotion) return;
     this._stageElapsed += dt;
     context.stageElapsed = this._stageElapsed;
+    context.renderer.update(dt);
   }
 
   /**
@@ -37,7 +39,6 @@ export class PlayingState {
   render(ctx, _alpha, _elapsed, context) {
     context.renderer.render(ctx, {
       elapsed: this._stageElapsed,
-      ambientMotion: context.settings.ambientMotion,
       showStageGrid: context.settings.showStageGrid,
       showStagePrompt: true,
       dimAmount: 0,

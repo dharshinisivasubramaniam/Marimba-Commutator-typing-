@@ -15,7 +15,7 @@ export class PausedState {
   }
 
   update() {
-    // Stage progression remains suspended while paused.
+    // Stage progression and VFX remain suspended while paused.
   }
 
   /**
@@ -27,7 +27,6 @@ export class PausedState {
   render(ctx, _alpha, _elapsed, context) {
     context.renderer.render(ctx, {
       elapsed: this._frozenElapsed,
-      ambientMotion: false,
       showStageGrid: context.settings.showStageGrid,
       showStagePrompt: false,
       dimAmount: 0.42,

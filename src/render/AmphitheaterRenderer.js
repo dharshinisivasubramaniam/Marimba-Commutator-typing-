@@ -1,10 +1,11 @@
 import { AMPHITHEATER_LAYOUT, STAGE_CONFIG, THEME } from '../core/config.js';
 import { ElectricalNetwork } from './ElectricalNetwork.js';
+import { LightingAndVfx } from './LightingAndVfx.js';
 import { MechanicalRotors } from './MechanicalRotors.js';
 
 /**
  * Renders the dark Percussion Amphitheater backdrop, architectural seating tiers,
- * rosewood stage platform, electrical rail network, mechanical rotors, and layout guides.
+ * rosewood stage platform, electrical rail network, mechanical rotors, and lighting VFX.
  */
 export class AmphitheaterRenderer {
   constructor() {
@@ -15,34 +16,47 @@ export class AmphitheaterRenderer {
 
     this._electricalNetwork = new ElectricalNetwork();
     this._mechanicalRotors = new MechanicalRotors();
+    this._vfx = new LightingAndVfx({
+      electricalNetwork: this._electricalNetwork,
+      mechanicalRotors: this._mechanicalRotors,
+    });
+  }
+
+  /**
+   * Advance stateful lighting and ambient VFX animations.
+   * @param {number} dt
+   */
+  update(dt) {
+    this._vfx.update(dt);
   }
 
   /**
    * Draw the amphitheater scene.
    * @param {CanvasRenderingContext2D} ctx
    * @param {object} options
-   * @param {number} options.elapsed Total elapsed simulation seconds
-   * @param {boolean} options.ambientMotion Whether subtle light/wave motion is active
+   * @param {number} options.elapsed Total elapsed animation seconds
    * @param {boolean} options.showStageGrid Whether to render architectural alignment grid
    * @param {boolean} options.showStagePrompt Whether to show the stage-ready footer cue
    * @param {number} [options.dimAmount] Optional backdrop dim amount (0..1)
    */
   render(ctx, {
     elapsed,
-    ambientMotion = true,
     showStageGrid = false,
     showStagePrompt = false,
     dimAmount = 0,
   }) {
-    const phase = ambientMotion ? elapsed : 0;
+    const phase = elapsed;
 
     this._drawDarkSkyAndAtmosphere(ctx, phase);
     this._drawColonnadeArch(ctx);
     this._drawAmphitheaterTiers(ctx);
     this._drawStagePlatform(ctx, phase);
     this._drawForegroundParapet(ctx);
-    this._electricalNetwork.render(ctx, phase);
+
+    this._electricalNetwork.render(ctx, phase, this._vfx.getNodeBoosts());
+    this._vfx.renderStageEffects(ctx, phase);
     this._mechanicalRotors.render(ctx, phase);
+    this._vfx.renderAtmosphereAndLighting(ctx, phase);
 
     if (showStagePrompt) {
       this._drawStageReadyCue(ctx, phase);

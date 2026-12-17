@@ -1,28 +1,40 @@
 /**
- * Title screen state: renders the ambient amphitheater stage behind the hero menu.
+ * Title screen state: animates the ambient amphitheater environment behind the hero menu.
  */
 export class TitleState {
+  constructor() {
+    this._ambientElapsed = 0;
+  }
+
   /**
    * @param {object} context
    */
   onEnter(context) {
+    this._ambientElapsed = context.ambientElapsed || 0;
     context.ui.syncForState('TITLE');
   }
 
-  update() {
-    // Ambient stage motion is driven by elapsed loop time until gameplay is added.
+  /**
+   * @param {number} dt
+   * @param {number} _elapsed
+   * @param {object} context
+   */
+  update(dt, _elapsed, context) {
+    if (!context.settings.ambientMotion) return;
+    this._ambientElapsed += dt;
+    context.ambientElapsed = this._ambientElapsed;
+    context.renderer.update(dt);
   }
 
   /**
    * @param {CanvasRenderingContext2D} ctx
    * @param {number} _alpha
-   * @param {number} elapsed
+   * @param {number} _elapsed
    * @param {object} context
    */
-  render(ctx, _alpha, elapsed, context) {
+  render(ctx, _alpha, _elapsed, context) {
     context.renderer.render(ctx, {
-      elapsed,
-      ambientMotion: context.settings.ambientMotion,
+      elapsed: this._ambientElapsed,
       showStageGrid: context.settings.showStageGrid,
       showStagePrompt: false,
       dimAmount: 0.14,
