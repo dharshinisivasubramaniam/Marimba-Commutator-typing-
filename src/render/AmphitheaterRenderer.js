@@ -1,8 +1,10 @@
 import { AMPHITHEATER_LAYOUT, STAGE_CONFIG, THEME } from '../core/config.js';
+import { ElectricalNetwork } from './ElectricalNetwork.js';
+import { MechanicalRotors } from './MechanicalRotors.js';
 
 /**
  * Renders the dark Percussion Amphitheater backdrop, architectural seating tiers,
- * rosewood stage platform, and optional layout guides in 1280x720 logical space.
+ * rosewood stage platform, electrical rail network, mechanical rotors, and layout guides.
  */
 export class AmphitheaterRenderer {
   constructor() {
@@ -10,6 +12,9 @@ export class AmphitheaterRenderer {
     this._height = STAGE_CONFIG.logicalHeight;
     this._centerX = AMPHITHEATER_LAYOUT.centerX;
     this._focalY = AMPHITHEATER_LAYOUT.focalY;
+
+    this._electricalNetwork = new ElectricalNetwork();
+    this._mechanicalRotors = new MechanicalRotors();
   }
 
   /**
@@ -36,6 +41,8 @@ export class AmphitheaterRenderer {
     this._drawAmphitheaterTiers(ctx);
     this._drawStagePlatform(ctx, phase);
     this._drawForegroundParapet(ctx);
+    this._electricalNetwork.render(ctx, phase);
+    this._mechanicalRotors.render(ctx, phase);
 
     if (showStagePrompt) {
       this._drawStageReadyCue(ctx, phase);
