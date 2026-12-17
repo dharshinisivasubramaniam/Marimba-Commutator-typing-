@@ -215,17 +215,30 @@ export class ElectricalRail {
   }
 
   /**
-   * Render the rail housing, conductive core, hover glow, and optional bounds.
+   * Render the rail housing, conductive core, continuous DC flow stream, feedback glow, and bounds.
    * @param {CanvasRenderingContext2D} ctx
    * @param {boolean} [showBounds]
    */
   render(ctx, showBounds = false) {
     const isCyan = this.color === THEME.electricCyan;
-    const filamentAlpha = Math.min(1, 0.2 + this.voltage * 0.55 + (this.hovered ? 0.22 : 0));
+    const baseFilament = this.dcCircuitClosed ? 0.34 : 0.2;
+    const filamentAlpha = Math.min(1, baseFilament + this.voltage * 0.52 + (this.hovered ? 0.22 : 0));
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    // Valid / invalid connection feedback halo
+    if (this.validFlash > 0 || this.invalidFlash > 0) {
+      const isInvalid = this.invalidFlash >= this.validFlash;
+      const alpha = (isInvalid ? this.invalidFlash : this.validFlash) * 0.55;
+      this.tracePath(ctx);
+      ctx.strokeStyle = isInvalid
+        ? `rgba(248, 113, 113, ${alpha})`
+        : `rgba(52, 211, 153, ${alpha})`;
+      ctx.lineWidth = 12;
+      ctx.stroke();
+    }
 
     // Hover / surge outer halo
     if (this.hovered || this.surgeTimer > 0) {
@@ -255,8 +268,13 @@ export class ElectricalRail {
     ctx.strokeStyle = isCyan
       ? `rgba(110, 231, 249, ${filamentAlpha})`
       : `rgba(226, 184, 122, ${filamentAlpha})`;
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = this.dcCircuitClosed ? 1.8 : 1.35;
     ctx.stroke();
+
+    // Continuous unidirectional DC current stream markers
+    if (this.active) {
+      this._drawDcFlowStream(ctx, isCyan);
+    }
 
     if (showBounds) {
       this.tracePath(ctx);
@@ -268,6 +286,43 @@ export class ElectricalRail {
       ctx.stroke();
     }
 
+    ctx.restore();
+  }
+
+  _drawDcFlowStream(ctx, isCyan) {
+    const markerCount = this.kind === 'arc' ? 10 : 6;
+    const step = 1 / markerCount;
+    const alpha = this.dcCircuitClosed ? 0.85 : 0.48;
+
+    ctx.save();
+    for (let i = 0; i < markerCount; i += 1) {
+      const t = (this.flowPhase + i * step) % 1;
+      const aheadT = Math.min(1, Math.max(0, t + 0.018 * this.flowDirection));
+      const p0 = this.samplePosition(t);
+      const p1 = this.samplePosition(aheadT);
+
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.001) continue;
+
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+
+      // Tiny directional DC chevron along the rail
+      const wing = this.dcCircuitClosed ? 3.2 : 2.5;
+      ctx.strokeStyle = isCyan
+        ? `rgba(180, 248, 255, ${alpha})`
+        : `rgba(255, 224, 166, ${alpha})`;
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      ctx.moveTo(p0.x - ux * wing + nx * wing, p0.y - uy * wing + ny * wing);
+      ctx.lineTo(p0.x + ux * wing * 0.6, p0.y + uy * wing * 0.6);
+      ctx.lineTo(p0.x - ux * wing - nx * wing, p0.y - uy * wing - ny * wing);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 }

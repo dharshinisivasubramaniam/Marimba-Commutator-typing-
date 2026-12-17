@@ -22,6 +22,7 @@ export class LightingAndVfx {
     this._pulses = this._createInitialPulses();
     this._motes = this._createDustMotes(32);
     this._sparks = [];
+    this._bursts = [];
     this._sparkCooldown = 0;
     this._nodeBoosts = new Map();
   }
@@ -50,6 +51,26 @@ export class LightingAndVfx {
   }
 
   /**
+   * Spawn an expanding ring burst for valid or invalid connection feedback.
+   * @param {number} x
+   * @param {number} y
+   * @param {'valid' | 'invalid'} kind
+   */
+  spawnConnectionBurst(x, y, kind) {
+    if (this._bursts.length >= 16) {
+      this._bursts.shift();
+    }
+    this._bursts.push({
+      x,
+      y,
+      kind,
+      age: 0,
+      life: kind === 'valid' ? 0.55 : 0.65,
+      maxRadius: kind === 'valid' ? 38 : 32,
+    });
+  }
+
+  /**
    * Advance pulses, sparks, and drifting dust motes.
    * @param {number} dt Fixed timestep delta in seconds
    */
@@ -58,6 +79,7 @@ export class LightingAndVfx {
     this._updateNodeBoosts();
     this._updateMotes(dt);
     this._updateBrushSparks(dt);
+    this._updateBursts(dt);
   }
 
   /**
@@ -79,6 +101,7 @@ export class LightingAndVfx {
     this._drawDynamoGlows(ctx, phase);
     this._drawCommutatorFloorPool(ctx, phase);
     this._drawBrushSparks(ctx);
+    this._drawConnectionBursts(ctx);
     this._drawVolumetricSpotlights(ctx, phase);
     this._drawDustMotes(ctx);
     this._drawVignette(ctx);
@@ -124,7 +147,8 @@ export class LightingAndVfx {
       const pulse = this._pulses[i];
       if (!pulse.rail.active) continue;
 
-      const dir = pulse.rail.flowDirection * (pulse.transient ? 1 : pulse.direction);
+      // Ambient and transient DC pulses follow the rail's continuous DC flow direction
+      const dir = pulse.rail.flowDirection;
       const speedScale = 0.65 + pulse.rail.voltage * 0.75;
       pulse.progress += pulse.speed * speedScale * dir * dt;
 
@@ -247,7 +271,7 @@ export class LightingAndVfx {
       const tailSteps = 4;
 
       for (let s = tailSteps; s >= 0; s -= 1) {
-        const dir = pulse.rail.flowDirection * (pulse.transient ? 1 : pulse.direction);
+        const dir = pulse.rail.flowDirection;
         const offset = s * 0.014 * dir;
         let t = pulse.progress - offset;
         if (t < 0) t += 1;
@@ -328,6 +352,46 @@ export class LightingAndVfx {
     ctx.beginPath();
     ctx.arc(0, 0, 220 * breathe, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  }
+
+  _updateBursts(dt) {
+    for (let i = this._bursts.length - 1; i >= 0; i -= 1) {
+      const burst = this._bursts[i];
+      burst.age += dt;
+      if (burst.age >= burst.life) {
+        this._bursts.splice(i, 1);
+      }
+    }
+  }
+
+  _drawConnectionBursts(ctx) {
+    if (this._bursts.length === 0) return;
+
+    ctx.save();
+    for (const burst of this._bursts) {
+      const progress = burst.age / burst.life;
+      const alpha = (1 - progress) * 0.85;
+      const radius = 8 + progress * burst.maxRadius;
+
+      ctx.strokeStyle = burst.kind === 'valid'
+        ? `rgba(52, 211, 153, ${alpha})`
+        : `rgba(248, 113, 113, ${alpha})`;
+      ctx.lineWidth = burst.kind === 'valid' ? 2.2 : 2.6;
+      ctx.beginPath();
+      ctx.arc(burst.x, burst.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (burst.kind === 'invalid') {
+        const arm = 7 * (1 - progress * 0.35);
+        ctx.beginPath();
+        ctx.moveTo(burst.x - arm, burst.y - arm);
+        ctx.lineTo(burst.x + arm, burst.y + arm);
+        ctx.moveTo(burst.x + arm, burst.y - arm);
+        ctx.lineTo(burst.x - arm, burst.y + arm);
+        ctx.stroke();
+      }
+    }
     ctx.restore();
   }
 
