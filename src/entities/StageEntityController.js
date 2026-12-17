@@ -1,11 +1,12 @@
-import { AMPHITHEATER_LAYOUT } from '../core/config.js';
+import { AMPHITHEATER_LAYOUT, STAGE_CONFIG } from '../core/config.js';
+import { ConnectionSystem } from './ConnectionSystem.js';
 import { MalletNode } from './MalletNode.js';
 
 const NOTE_LABELS = ['C4', 'D4', 'E4', 'G4', 'A4', 'C5', 'D5'];
 
 /**
  * Coordinates interactive stage entities (MalletNodes, ChargedNodes,
- * ElectricalRails, and RotorObjects) with logical hit-testing and state coupling.
+ * ElectricalRails, and RotorObjects), DC connection patching, and live preview feedback.
  */
 export class StageEntityController {
   /**
@@ -20,7 +21,18 @@ export class StageEntityController {
     this._vfx = vfx;
 
     this._malletNodes = this._buildMalletNodes();
-    this._hoveredTarget = null;
+    this._connectionSystem = new ConnectionSystem({
+      malletNodes: this._malletNodes,
+      rails: this._electricalNetwork.getRails(),
+      chargedNodes: this._electricalNetwork.getNodes(),
+    });
+
+    this._selectedMallet = null;
+    this._draggingMallet = null;
+    this._dragStart = null;
+    this._hasDragged = false;
+    this._pointerPos = { x: AMPHITHEATER_LAYOUT.centerX, y: AMPHITHEATER_LAYOUT.focalY };
+    this._preview = null;
   }
 
   /** @returns {MalletNode[]} */
@@ -28,14 +40,79 @@ export class StageEntityController {
     return this._malletNodes;
   }
 
+  /** @returns {ConnectionSystem} */
+  getConnectionSystem() {
+    return this._connectionSystem;
+  }
+
   /**
-   * Advance mallet spring physics and strike ripples.
+   * Advance mallet spring physics, strike ripples, and connection feedback timers.
    * @param {number} dt
    */
   update(dt) {
     for (const mallet of this._malletNodes) {
       mallet.update(dt);
     }
+    this._connectionSystem.update(dt);
+  }
+
+  /**
+   * Render DC patch tethers and rail clamps linking connected mallet nodes to rails.
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {number} phase
+   */
+  renderConnections(ctx, phase) {
+    const railsById = new Map(
+      this._electricalNetwork.getRails().map((rail) => [rail.id, rail])
+    );
+
+    ctx.save();
+    for (const mallet of this._malletNodes) {
+      if (!mallet.connectedRailId) continue;
+      const rail = railsById.get(mallet.connectedRailId);
+      if (!rail) continue;
+
+      const anchor = rail.samplePosition(mallet.railProgress);
+      const isPositive = mallet.chargePolarity > 0;
+      const ctrlX = (mallet.x + anchor.x) / 2;
+      const ctrlY = Math.min(mallet.y, anchor.y) - 26;
+
+      // Subtle glowing DC patch conduit
+      ctx.strokeStyle = isPositive
+        ? 'rgba(226, 184, 122, 0.36)'
+        : 'rgba(110, 231, 249, 0.36)';
+      ctx.lineWidth = mallet.hovered || mallet.selected ? 2.6 : 1.9;
+      ctx.beginPath();
+      ctx.moveTo(mallet.x, mallet.y);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, anchor.x, anchor.y);
+      ctx.stroke();
+
+      // Travelling DC current bead along patch tether
+      const flowT = isPositive ? (phase * 0.65) % 1 : 1 - ((phase * 0.65) % 1);
+      const invT = 1 - flowT;
+      const bx = invT * invT * mallet.x + 2 * invT * flowT * ctrlX + flowT * flowT * anchor.x;
+      const by = invT * invT * mallet.y + 2 * invT * flowT * ctrlY + flowT * flowT * anchor.y;
+
+      ctx.fillStyle = isPositive ? 'rgba(255, 228, 174, 0.9)' : 'rgba(190, 250, 255, 0.9)';
+      ctx.beginPath();
+      ctx.arc(bx, by, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Machined rail tap clamp at anchor point
+      ctx.fillStyle = '#111620';
+      ctx.strokeStyle = isPositive ? 'rgba(242, 207, 151, 0.85)' : 'rgba(110, 231, 249, 0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isPositive ? '#f2cf97' : '#6ee7f9';
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   /**
@@ -51,24 +128,88 @@ export class StageEntityController {
   }
 
   /**
-   * Clear hover state across all interactive stage entities.
+   * Render live connection preview wire and valid/invalid feedback banner.
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {boolean} [showBanner]
    */
-  clearHover() {
-    this._setAllHoverFalse();
-    this._hoveredTarget = null;
+  renderOverlayFeedback(ctx, showBanner = true) {
+    this._renderConnectionPreview(ctx);
+    if (showBanner) {
+      this._renderFeedbackBanner(ctx);
+    }
   }
 
   /**
-   * Hit-test logical stage coordinates and update hovered entity state.
+   * Clear hover, drag, and selection state across all stage entities.
+   */
+  clearHover() {
+    this._setAllHoverFalse();
+    this._preview = null;
+  }
+
+  /**
+   * Reset active drag/selection state when exiting interactive mode.
+   */
+  clearInteractionState() {
+    this.clearHover();
+    this._clearSelection();
+    this._draggingMallet = null;
+    this._dragStart = null;
+    this._hasDragged = false;
+  }
+
+  /**
+   * Hit-test logical stage coordinates and update hovered entity or live patch preview.
    * @param {number} x
    * @param {number} y
    * @returns {{ cursor: string, hit: object | null }}
    */
   handlePointerMove(x, y) {
+    this._pointerPos = { x, y };
     this._setAllHoverFalse();
-    const hit = this._findTopEntityAt(x, y);
-    this._hoveredTarget = hit;
 
+    if (this._draggingMallet && this._dragStart) {
+      const moved = Math.hypot(x - this._dragStart.x, y - this._dragStart.y);
+      if (moved > 8) {
+        this._hasDragged = true;
+      }
+    }
+
+    const activeMallet = this._draggingMallet || this._selectedMallet;
+    if (activeMallet) {
+      const targetRailHit = this._findRailTargetAt(x, y);
+      if (targetRailHit) {
+        const validation = this._connectionSystem.validateMalletConnection(
+          activeMallet,
+          targetRailHit.rail
+        );
+        targetRailHit.rail.hovered = true;
+        this._preview = {
+          mallet: activeMallet,
+          rail: targetRailHit.rail,
+          t: targetRailHit.t,
+          anchor: targetRailHit.anchor,
+          valid: validation.valid,
+          reason: validation.reason,
+          conflictEntity: validation.conflictEntity,
+        };
+        return { cursor: validation.valid ? 'copy' : 'not-allowed', hit: targetRailHit };
+      }
+
+      this._preview = {
+        mallet: activeMallet,
+        rail: null,
+        t: 0.5,
+        anchor: { x, y },
+        valid: null,
+        reason: '',
+        conflictEntity: null,
+      };
+    } else {
+      this._preview = null;
+    }
+
+    const hit = this._findTopEntityAt(x, y);
     if (hit) {
       hit.entity.hovered = true;
       return { cursor: 'pointer', hit };
@@ -77,20 +218,62 @@ export class StageEntityController {
   }
 
   /**
-   * Handle pointer click at logical stage coordinates and trigger entity response.
+   * Handle pointer press at logical stage coordinates.
    * @param {number} x
    * @param {number} y
-   * @param {{ shiftKey?: boolean }} [options]
-   * @returns {object | null} The interacted entity descriptor, if any
+   * @param {{ shiftKey?: boolean, button?: number }} [options]
+   * @returns {object | null}
    */
-  handlePointerDown(x, y, { shiftKey = false } = {}) {
+  handlePointerDown(x, y, { shiftKey = false, button = 0 } = {}) {
+    this._pointerPos = { x, y };
     const hit = this._findTopEntityAt(x, y);
-    if (!hit) return null;
+
+    // Right-click or Shift+Click on a MalletNode flips its polarity cleanly
+    if (hit && hit.kind === 'mallet' && (button === 2 || shiftKey)) {
+      const res = this._connectionSystem.toggleMalletPolarity(hit.entity);
+      this._vfx.spawnConnectionBurst(hit.entity.x, hit.entity.y, res.valid ? 'valid' : 'invalid');
+      return hit;
+    }
+
+    if (button === 2) {
+      this._clearSelection();
+      return null;
+    }
+
+    // If a mallet is currently armed and user didn't click another mallet/rotor,
+    // clicking a rail or rail-node connects/adjusts the armed mallet there
+    if (this._selectedMallet && (!hit || (hit.kind !== 'mallet' && hit.kind !== 'rotor'))) {
+      const railTarget = this._findRailTargetAt(x, y);
+      if (railTarget) {
+        const res = this._commitMalletConnection(
+          this._selectedMallet,
+          railTarget.rail,
+          railTarget.t
+        );
+        if (res.valid) {
+          this._clearSelection();
+        }
+        return railTarget;
+      }
+    }
+
+    if (!hit) {
+      this._clearSelection();
+      return null;
+    }
 
     if (hit.kind === 'mallet') {
-      this._triggerMalletInteraction(hit.entity);
+      this._selectMallet(hit.entity);
+      this._draggingMallet = hit.entity;
+      this._dragStart = { x, y };
+      this._hasDragged = false;
+      this._triggerMalletStrike(hit.entity);
     } else if (hit.kind === 'node') {
-      this._triggerNodeInteraction(hit.entity);
+      const res = this._connectionSystem.toggleChargedNodePolarity(hit.entity);
+      this._vfx.spawnConnectionBurst(hit.entity.x, hit.entity.y, res.valid ? 'valid' : 'invalid');
+      if (res.valid) {
+        this._emitOnConnectedRails(hit.entity.id);
+      }
     } else if (hit.kind === 'rotor') {
       this._triggerRotorInteraction(hit.entity, !shiftKey);
     } else if (hit.kind === 'rail') {
@@ -98,6 +281,30 @@ export class StageEntityController {
     }
 
     return hit;
+  }
+
+  /**
+   * Handle pointer release to finalize drag-and-drop rail connection/adjustment.
+   * @param {number} x
+   * @param {number} y
+   */
+  handlePointerUp(x, y) {
+    if (!this._draggingMallet) return;
+
+    const mallet = this._draggingMallet;
+    const dragged = this._hasDragged;
+    this._draggingMallet = null;
+    this._dragStart = null;
+    this._hasDragged = false;
+
+    if (!dragged) return;
+
+    const railTarget = this._findRailTargetAt(x, y);
+    if (railTarget) {
+      this._commitMalletConnection(mallet, railTarget.rail, railTarget.t);
+    }
+    this._clearSelection();
+    this._preview = null;
   }
 
   _buildMalletNodes() {
@@ -118,26 +325,87 @@ export class StageEntityController {
         y: cy + Math.sin(angle) * ry,
         radius: 17,
         pitchIndex: index,
+        chargePolarity: index % 2 === 0 ? 1 : -1,
       });
     });
   }
 
+  _selectMallet(mallet) {
+    this._clearSelection();
+    this._selectedMallet = mallet;
+    mallet.selected = true;
+  }
+
+  _clearSelection() {
+    if (this._selectedMallet) {
+      this._selectedMallet.selected = false;
+      this._selectedMallet = null;
+    }
+    this._preview = null;
+  }
+
+  _commitMalletConnection(mallet, rail, t) {
+    const clampedT = Math.max(0.08, Math.min(0.92, t));
+    const anchor = rail.samplePosition(clampedT);
+    const result = this._connectionSystem.connectMalletToRail(mallet, rail, clampedT);
+
+    this._vfx.spawnConnectionBurst(anchor.x, anchor.y, result.valid ? 'valid' : 'invalid');
+    if (result.valid) {
+      this._vfx.spawnPulse(rail, clampedT, rail.flowDirection);
+    }
+    return result;
+  }
+
+  _findRailTargetAt(x, y) {
+    // Check if pointer is over a ChargedNode belonging to a rail first
+    for (const node of this._electricalNetwork.getNodes()) {
+      if (node.containsPoint(x, y)) {
+        const ownerRail = this._electricalNetwork
+          .getRails()
+          .find((rail) => rail.connectedNodeIds.includes(node.id));
+        if (ownerRail) {
+          const hit = ownerRail.hitTestPoint(node.x, node.y);
+          return {
+            rail: ownerRail,
+            t: hit.t,
+            anchor: ownerRail.samplePosition(hit.t),
+          };
+        }
+      }
+    }
+
+    let bestRail = null;
+    let bestResult = null;
+    for (const rail of this._electricalNetwork.getRails()) {
+      const res = rail.hitTestPoint(x, y);
+      if (res.hit && (!bestResult || res.distance < bestResult.distance)) {
+        bestRail = rail;
+        bestResult = res;
+      }
+    }
+
+    if (!bestRail) return null;
+    const clampedT = Math.max(0.08, Math.min(0.92, bestResult.t));
+    return {
+      rail: bestRail,
+      t: clampedT,
+      anchor: bestRail.samplePosition(clampedT),
+    };
+  }
+
   _findTopEntityAt(x, y) {
-    // 1. Foreground MalletNodes
     for (const mallet of this._malletNodes) {
       if (mallet.containsPoint(x, y)) {
         return { kind: 'mallet', entity: mallet };
       }
     }
 
-    // 2. ChargedNodes on rail junctions
     for (const node of this._electricalNetwork.getNodes()) {
       if (node.containsPoint(x, y)) {
         return { kind: 'node', entity: node };
       }
     }
 
-    // 3. Mechanical RotorObjects (check smaller satellite rotors before central commutator)
     const rotors = this._mechanicalRotors.getRotors();
     for (let i = 0; i < rotors.length; i += 1) {
       if (rotors[i].containsPoint(x, y)) {
@@ -145,7 +413,6 @@ export class StageEntityController {
       }
     }
 
-    // 4. ElectricalRails (pick closest rail within hitRadius)
     let bestRail = null;
     let bestResult = null;
     for (const rail of this._electricalNetwork.getRails()) {
@@ -178,35 +445,20 @@ export class StageEntityController {
     }
   }
 
-  _triggerMalletInteraction(mallet) {
+  _triggerMalletStrike(mallet) {
     mallet.strike(1);
-
-    // Energize nearest stage ChargedNode and emit a travelling pulse
-    let closestNode = null;
-    let closestDist = Infinity;
-    for (const node of this._electricalNetwork.getNodes()) {
-      const d = Math.hypot(node.x - mallet.x, node.y - mallet.y);
-      if (d < closestDist) {
-        closestDist = d;
-        closestNode = node;
+    if (mallet.connectedRailId) {
+      const rail = this._electricalNetwork.getRails().find((r) => r.id === mallet.connectedRailId);
+      if (rail) {
+        rail.triggerSurge(false);
+        this._vfx.spawnPulse(rail, mallet.railProgress, rail.flowDirection);
       }
     }
-
-    if (closestNode) {
-      closestNode.receivePulse(0.9);
-      this._emitOnConnectedRails(closestNode.id);
-    }
-  }
-
-  _triggerNodeInteraction(node) {
-    node.triggerCharge();
-    this._emitOnConnectedRails(node.id);
   }
 
   _triggerRotorInteraction(rotor, reverseDirection) {
     rotor.applyTorque(reverseDirection);
 
-    // Surge rails connected near this rotor
     const rails = this._electricalNetwork.getRails();
     if (rotor.id === 'dynamo-left') {
       this._surgeRailById(rails, 'feeder-left-stage');
@@ -242,5 +494,84 @@ export class StageEntityController {
       rail.triggerSurge(false);
       this._vfx.spawnPulse(rail, 0.15, rail.flowDirection);
     }
+  }
+
+  _renderConnectionPreview(ctx) {
+    if (!this._preview) return;
+    const { mallet, anchor, valid, conflictEntity } = this._preview;
+
+    ctx.save();
+    let strokeColor = 'rgba(226, 184, 122, 0.55)';
+    if (valid === true) {
+      strokeColor = 'rgba(52, 211, 153, 0.9)';
+    } else if (valid === false) {
+      strokeColor = 'rgba(248, 113, 113, 0.92)';
+    }
+
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = valid === null ? 1.6 : 2.4;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(mallet.x, mallet.y);
+    ctx.lineTo(anchor.x, anchor.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (valid !== null) {
+      ctx.fillStyle = strokeColor;
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, 12, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (valid === false && conflictEntity) {
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.95)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(conflictEntity.x, conflictEntity.y, (conflictEntity.radius || 16) + 9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  _renderFeedbackBanner(ctx) {
+    const feedback = this._connectionSystem.activeFeedback;
+    if (!feedback) return;
+
+    const cx = STAGE_CONFIG.logicalWidth / 2;
+    const y = 78;
+    const alpha = Math.min(1, feedback.timer * 1.4);
+    const isValid = feedback.kind === 'valid';
+
+    ctx.save();
+    ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    const textWidth = ctx.measureText(feedback.message).width;
+    const pillWidth = textWidth + 38;
+    const pillHeight = 28;
+
+    ctx.fillStyle = `rgba(11, 14, 21, ${0.88 * alpha})`;
+    ctx.strokeStyle = isValid
+      ? `rgba(52, 211, 153, ${0.72 * alpha})`
+      : `rgba(248, 113, 113, ${0.78 * alpha})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(cx - pillWidth / 2, y - pillHeight / 2, pillWidth, pillHeight, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isValid
+      ? `rgba(110, 231, 183, ${alpha})`
+      : `rgba(252, 165, 165, ${alpha})`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${isValid ? '✓' : '✕'}  ${feedback.message}`, cx, y + 0.5);
+    ctx.restore();
   }
 }

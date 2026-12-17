@@ -68,10 +68,12 @@ export class AmphitheaterRenderer {
     this._drawForegroundParapet(ctx);
 
     this._electricalNetwork.render(ctx, phase, showStageGrid);
+    this._entityController.renderConnections(ctx, phase);
     this._vfx.renderStageEffects(ctx, phase);
     this._mechanicalRotors.render(ctx, phase, showStageGrid);
     this._entityController.renderMalletNodes(ctx, phase, showStageGrid);
     this._vfx.renderAtmosphereAndLighting(ctx, phase);
+    this._entityController.renderOverlayFeedback(ctx, showStagePrompt);
 
     if (showStagePrompt) {
       this._drawStageReadyCue(ctx, phase);
@@ -313,7 +315,7 @@ export class AmphitheaterRenderer {
     ctx.fillStyle = `rgba(226, 184, 122, ${alpha})`;
     ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.fillText(
-      'STAGE READY  ·  AMPHITHEATER ENVIRONMENT ACTIVE  ·  ESC / P PAUSE  ·  G GRID',
+      'DRAG / CLICK MALLET TO RAIL TO CONNECT  ·  SHIFT / RIGHT-CLICK FLIPS POLARITY  ·  ESC / P PAUSE  ·  G GRID',
       cx,
       y
     );
