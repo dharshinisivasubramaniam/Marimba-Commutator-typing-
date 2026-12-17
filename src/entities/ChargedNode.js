@@ -42,12 +42,15 @@ export class ChargedNode {
     // Unique per-node state variables
     this.chargeLevel = initialCharge;
     this.targetCharge = initialCharge;
-    this.polarity = index % 2 === 0 ? 1 : -1;
+    // Polarity: 0 = neutral rail socket, +1 = positive terminal, -1 = negative terminal
+    this.polarity = 0;
     this.isOvercharged = initialCharge >= 0.85;
     this.pulseBoost = 0;
     this.arcAngle = index * 0.8;
     this.hovered = false;
     this.activationCount = 0;
+    this.validFlash = 0;
+    this.invalidFlash = 0;
   }
 
   /**
@@ -70,17 +73,37 @@ export class ChargedNode {
   }
 
   /**
-   * Interactive trigger: boosts charge, flips polarity, or resets from peak overcharge.
+   * Interactive trigger: sets or toggles terminal polarity and boosts charge.
+   * @param {1 | -1 | 0} [nextPolarity]
    */
-  triggerCharge() {
+  triggerCharge(nextPolarity = undefined) {
     this.activationCount += 1;
-    this.polarity *= -1;
+    if (nextPolarity !== undefined) {
+      this.polarity = nextPolarity;
+    } else if (this.polarity === 0) {
+      this.polarity = this.tone === 'cyan' ? -1 : 1;
+    } else {
+      this.polarity *= -1;
+    }
     this.pulseBoost = 1;
+    this.validFlash = 0.85;
 
     if (this.targetCharge >= 0.92) {
-      this.targetCharge = 0.38;
+      this.targetCharge = 0.42;
     } else {
-      this.targetCharge = Math.min(1, this.targetCharge + 0.3);
+      this.targetCharge = Math.min(1, this.targetCharge + 0.28);
+    }
+  }
+
+  /**
+   * Flash valid or invalid connection feedback on this node.
+   * @param {'valid' | 'invalid'} kind
+   */
+  triggerFeedback(kind) {
+    if (kind === 'valid') {
+      this.validFlash = 1;
+    } else {
+      this.invalidFlash = 1;
     }
   }
 
@@ -89,7 +112,6 @@ export class ChargedNode {
    * @param {number} dt
    */
   update(dt) {
-    // Smooth approach toward target charge + gentle ambient bleed from peak overcharge
     if (this.targetCharge > 0.52) {
       this.targetCharge = Math.max(0.45, this.targetCharge - dt * 0.035);
     }
@@ -102,8 +124,16 @@ export class ChargedNode {
       this.pulseBoost = 0;
     }
 
+    if (this.validFlash > 0) {
+      this.validFlash = Math.max(0, this.validFlash - dt * 2.0);
+    }
+    if (this.invalidFlash > 0) {
+      this.invalidFlash = Math.max(0, this.invalidFlash - dt * 1.9);
+    }
+
+    const spinDir = this.polarity !== 0 ? this.polarity : (this.index % 2 === 0 ? 1 : -1);
     const spinRate = 0.8 + this.chargeLevel * 2.2;
-    this.arcAngle += dt * spinRate * this.polarity;
+    this.arcAngle += dt * spinRate * spinDir;
   }
 
   /**
@@ -119,12 +149,25 @@ export class ChargedNode {
       idlePulse * 0.55 + this.chargeLevel * 0.45 + this.pulseBoost * 0.6 + (this.hovered ? 0.25 : 0)
     );
 
-    const isCyan = this.tone === 'cyan';
+    const isCyan = this.polarity !== 0 ? this.polarity < 0 : this.tone === 'cyan';
     const coreColor = isCyan
       ? `rgba(110, 231, 249, ${0.45 + glowStrength * 0.55})`
       : `rgba(244, 198, 120, ${0.45 + glowStrength * 0.55})`;
 
     ctx.save();
+
+    // Valid / invalid connection feedback ring
+    if (this.validFlash > 0 || this.invalidFlash > 0) {
+      const isInvalid = this.invalidFlash >= this.validFlash;
+      const flashAlpha = isInvalid ? this.invalidFlash : this.validFlash;
+      ctx.strokeStyle = isInvalid
+        ? `rgba(248, 113, 113, ${flashAlpha * 0.92})`
+        : `rgba(52, 211, 153, ${flashAlpha * 0.92})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.radius + 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Soft outer halo scaled by charge + pulse
     const haloRadius = this.radius * (2.1 + this.chargeLevel * 0.8 + this.pulseBoost * 1.1);

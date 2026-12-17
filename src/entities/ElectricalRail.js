@@ -55,12 +55,16 @@ export class ElectricalRail {
 
     // Unique per-rail state variables
     this.active = true;
+    this.dcCircuitClosed = false;
     this.voltage = 0.65;
     this.targetVoltage = 0.65;
     this.surgeTimer = 0;
     this.flowDirection = flowDirection;
+    this.flowPhase = 0;
     this.hovered = false;
     this.triggerCount = 0;
+    this.validFlash = 0;
+    this.invalidFlash = 0;
   }
 
   /**
@@ -95,6 +99,18 @@ export class ElectricalRail {
     this.targetVoltage = 1;
     if (reverseFlow) {
       this.flowDirection *= -1;
+    }
+  }
+
+  /**
+   * Flash valid or invalid connection feedback along this rail.
+   * @param {'valid' | 'invalid'} kind
+   */
+  triggerFeedback(kind) {
+    if (kind === 'valid') {
+      this.validFlash = 1;
+    } else {
+      this.invalidFlash = 1;
     }
   }
 
@@ -157,18 +173,29 @@ export class ElectricalRail {
   }
 
   /**
-   * Smoothly decay surge intensity and ease voltage toward target.
+   * Smoothly decay surge intensity, feedback flashes, and advance DC flow phase.
    * @param {number} dt
    */
   update(dt) {
     if (this.surgeTimer > 0) {
       this.surgeTimer = Math.max(0, this.surgeTimer - dt);
       if (this.surgeTimer === 0 && this.active) {
-        this.targetVoltage = 0.65;
+        this.targetVoltage = this.dcCircuitClosed ? 0.88 : 0.65;
       }
     }
 
+    if (this.validFlash > 0) {
+      this.validFlash = Math.max(0, this.validFlash - dt * 1.9);
+    }
+    if (this.invalidFlash > 0) {
+      this.invalidFlash = Math.max(0, this.invalidFlash - dt * 1.8);
+    }
+
     this.voltage += (this.targetVoltage - this.voltage) * Math.min(1, dt * 6);
+    if (this.active) {
+      const flowSpeed = 0.14 + this.voltage * 0.22;
+      this.flowPhase = (this.flowPhase + dt * flowSpeed * this.flowDirection + 1) % 1;
+    }
   }
 
   /**
