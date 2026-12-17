@@ -1,11 +1,12 @@
 import { AMPHITHEATER_LAYOUT, STAGE_CONFIG, THEME } from '../core/config.js';
+import { StageEntityController } from '../entities/StageEntityController.js';
 import { ElectricalNetwork } from './ElectricalNetwork.js';
 import { LightingAndVfx } from './LightingAndVfx.js';
 import { MechanicalRotors } from './MechanicalRotors.js';
 
 /**
  * Renders the dark Percussion Amphitheater backdrop, architectural seating tiers,
- * rosewood stage platform, electrical rail network, mechanical rotors, and lighting VFX.
+ * rosewood stage platform, electrical rail network, mechanical rotors, mallet nodes, and VFX.
  */
 export class AmphitheaterRenderer {
   constructor() {
@@ -20,6 +21,16 @@ export class AmphitheaterRenderer {
       electricalNetwork: this._electricalNetwork,
       mechanicalRotors: this._mechanicalRotors,
     });
+    this._entityController = new StageEntityController({
+      electricalNetwork: this._electricalNetwork,
+      mechanicalRotors: this._mechanicalRotors,
+      vfx: this._vfx,
+    });
+  }
+
+  /** @returns {StageEntityController} Interactive entity controller for stage hit-testing. */
+  get entityController() {
+    return this._entityController;
   }
 
   /**
@@ -29,6 +40,7 @@ export class AmphitheaterRenderer {
   update(dt) {
     this._electricalNetwork.update(dt);
     this._mechanicalRotors.update(dt);
+    this._entityController.update(dt);
     this._vfx.update(dt);
   }
 
@@ -58,6 +70,7 @@ export class AmphitheaterRenderer {
     this._electricalNetwork.render(ctx, phase, showStageGrid);
     this._vfx.renderStageEffects(ctx, phase);
     this._mechanicalRotors.render(ctx, phase, showStageGrid);
+    this._entityController.renderMalletNodes(ctx, phase, showStageGrid);
     this._vfx.renderAtmosphereAndLighting(ctx, phase);
 
     if (showStagePrompt) {

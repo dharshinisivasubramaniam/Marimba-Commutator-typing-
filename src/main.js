@@ -34,6 +34,7 @@ function bootstrap() {
   });
 
   const appContext = {
+    canvas,
     scaler,
     renderer,
     settings,

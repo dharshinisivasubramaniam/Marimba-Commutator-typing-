@@ -32,6 +32,24 @@ export class LightingAndVfx {
   }
 
   /**
+   * Spawn a transient surge pulse along a specific rail.
+   * @param {import('../entities/ElectricalRail.js').ElectricalRail} rail
+   * @param {number} [progress]
+   * @param {number} [direction]
+   */
+  spawnPulse(rail, progress = 0.5, direction = rail.flowDirection) {
+    if (!rail || this._pulses.length >= 28) return;
+    this._pulses.push({
+      rail,
+      progress: Math.max(0, Math.min(1, progress)),
+      speed: rail.kind === 'arc' ? 0.28 : 0.48,
+      direction,
+      transient: true,
+      life: 1.8,
+    });
+  }
+
+  /**
    * Advance pulses, sparks, and drifting dust motes.
    * @param {number} dt Fixed timestep delta in seconds
    */
@@ -102,10 +120,24 @@ export class LightingAndVfx {
   }
 
   _updatePulses(dt) {
-    for (const pulse of this._pulses) {
-      pulse.progress += pulse.speed * pulse.direction * dt;
-      if (pulse.progress > 1) pulse.progress -= 1;
-      if (pulse.progress < 0) pulse.progress += 1;
+    for (let i = this._pulses.length - 1; i >= 0; i -= 1) {
+      const pulse = this._pulses[i];
+      if (!pulse.rail.active) continue;
+
+      const dir = pulse.rail.flowDirection * (pulse.transient ? 1 : pulse.direction);
+      const speedScale = 0.65 + pulse.rail.voltage * 0.75;
+      pulse.progress += pulse.speed * speedScale * dir * dt;
+
+      if (pulse.transient) {
+        pulse.life -= dt;
+        if (pulse.life <= 0 || pulse.progress > 1 || pulse.progress < 0) {
+          this._pulses.splice(i, 1);
+          continue;
+        }
+      } else {
+        if (pulse.progress > 1) pulse.progress -= 1;
+        if (pulse.progress < 0) pulse.progress += 1;
+      }
     }
   }
 
@@ -115,7 +147,8 @@ export class LightingAndVfx {
     const hitRadiusSq = 34 * 34;
 
     for (const pulse of this._pulses) {
-      const pos = this._sampleRailPosition(pulse.rail, pulse.progress);
+      if (!pulse.rail.active) continue;
+      const pos = pulse.rail.samplePosition(pulse.progress);
       for (const node of nodes) {
         const dx = pos.x - node.x;
         const dy = pos.y - node.y;
@@ -125,6 +158,9 @@ export class LightingAndVfx {
           const prev = this._nodeBoosts.get(node.id) || 0;
           if (strength > prev) {
             this._nodeBoosts.set(node.id, strength);
+          }
+          if (strength > 0.45) {
+            node.receivePulse(strength * 0.55);
           }
         }
       }
@@ -206,16 +242,18 @@ export class LightingAndVfx {
     ctx.globalCompositeOperation = 'lighter';
 
     for (const pulse of this._pulses) {
+      if (!pulse.rail.active) continue;
       const isCyan = pulse.rail.color === THEME.electricCyan;
       const tailSteps = 4;
 
       for (let s = tailSteps; s >= 0; s -= 1) {
-        const offset = s * 0.014 * pulse.direction;
+        const dir = pulse.rail.flowDirection * (pulse.transient ? 1 : pulse.direction);
+        const offset = s * 0.014 * dir;
         let t = pulse.progress - offset;
         if (t < 0) t += 1;
         if (t > 1) t -= 1;
 
-        const pos = this._sampleRailPosition(pulse.rail, t);
+        const pos = pulse.rail.samplePosition(t);
         const factor = 1 - s / (tailSteps + 1);
         const radius = 2.2 + factor * 3.4;
 
@@ -374,47 +412,5 @@ export class LightingAndVfx {
     ctx.fillStyle = vignette;
     ctx.fillRect(0, 0, this._width, this._height);
     ctx.restore();
-  }
-
-  _sampleRailPosition(rail, t) {
-    if (rail.kind === 'arc') {
-      const angle = rail.startAngle + (rail.endAngle - rail.startAngle) * t;
-      return {
-        x: rail.cx + Math.cos(angle) * rail.rx,
-        y: rail.cy + Math.sin(angle) * rail.ry,
-      };
-    }
-
-    const pts = rail.points;
-    if (!pts || pts.length < 2) {
-      return { x: 0, y: 0 };
-    }
-
-    // Measure cumulative polyline segment lengths
-    let totalLength = 0;
-    const lengths = [];
-    for (let i = 0; i < pts.length - 1; i += 1) {
-      const segLen = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-      lengths.push(segLen);
-      totalLength += segLen;
-    }
-
-    if (totalLength === 0) {
-      return { x: pts[0].x, y: pts[0].y };
-    }
-
-    let remaining = t * totalLength;
-    for (let i = 0; i < lengths.length; i += 1) {
-      if (remaining <= lengths[i] || i === lengths.length - 1) {
-        const localT = lengths[i] === 0 ? 0 : remaining / lengths[i];
-        return {
-          x: pts[i].x + (pts[i + 1].x - pts[i].x) * localT,
-          y: pts[i].y + (pts[i + 1].y - pts[i].y) * localT,
-        };
-      }
-      remaining -= lengths[i];
-    }
-
-    return { x: pts[pts.length - 1].x, y: pts[pts.length - 1].y };
   }
 }
